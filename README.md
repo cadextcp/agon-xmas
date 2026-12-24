@@ -85,3 +85,8 @@ flash vdp /xmas/vdpfast.bin
 Nur flashen, wenn Länge und CRC32 mit dem Abbild auf dem PC übereinstimmen. Danach einmal Reset drücken.
 
 Der VDP behält die zuletzt benutzte Firmware in der zweiten Partition, `run . -x` soll dorthin zurückschalten (noch nicht ausprobiert). Nach zweimaligem Flashen ist das nicht mehr das Original.
+
+## Lizenz
+
+- **Firmware im Ordner `vdp/`:** GNU GPL v3 oder später, weil sie auf vdp-gl/FabGL beruht. Bestandteile, Copyright-Angaben und Quelltext stehen in [`vdp/LIZENZEN.md`](vdp/LIZENZEN.md), der Lizenztext in [`vdp/LICENSE`](vdp/LICENSE).
+- **Demo (alles übrige):** Hierfür ist bisher keine Lizenz festgelegt.
