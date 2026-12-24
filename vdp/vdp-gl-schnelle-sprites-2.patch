@@ -1,0 +1,133 @@
+diff --git a/src/dispdrivers/vga64controller.cpp b/src/dispdrivers/vga64controller.cpp
+index d792f0e..27652de 100644
+--- a/src/dispdrivers/vga64controller.cpp
++++ b/src/dispdrivers/vga64controller.cpp
+@@ -711,7 +711,12 @@ void IRAM_ATTR VGA64Controller::ISRHandler(void * arg)
+ 
+   auto ctrl = (VGA64Controller *) arg;
+ 
+-  if (I2S1.int_st.out_eof) {
++  // Clear first: a line that finishes while this one is being prepared must raise the next
++  // interrupt. Cleared at the end it was lost, and the rest of the picture jumped.
++  bool const eof = I2S1.int_st.out_eof;
++  I2S1.int_clr.val = I2S1.int_st.val;
++
++  if (eof) {
+ 
+     auto const desc = (lldesc_t*) I2S1.out_eof_des_addr;
+ 
+@@ -754,8 +759,6 @@ void IRAM_ATTR VGA64Controller::ISRHandler(void * arg)
+   #if FABGLIB_VGAXCONTROLLER_PERFORMANCE_CHECK
+   s_vgapalctrlcycles += getCycleCount() - s1;
+   #endif
+-
+-  I2S1.int_clr.val = I2S1.int_st.val;
+ }
+ 
+ 
+diff --git a/src/dispdrivers/vgapalettedcontroller.cpp b/src/dispdrivers/vgapalettedcontroller.cpp
+index 718b7f8..1fffd39 100644
+--- a/src/dispdrivers/vgapalettedcontroller.cpp
++++ b/src/dispdrivers/vgapalettedcontroller.cpp
+@@ -477,18 +477,96 @@ void IRAM_ATTR VGAPalettedController::rawDrawSpriteScanline(uint8_t * pixelData,
+   }
+ }
+ 
++// Hardware sprites of the current frame (sprite ids are 8 bit, so 256 is all of them)
++#define HWSPRITELIST_MAX 256
++struct HWSpriteItem {
++  int16_t         x, top, bottom, width;
++  uint8_t const * data;      // RGBA2222 pixels, or nullptr: let the general routine draw sprite "index"
++  int16_t         index;
++};
++static DRAM_ATTR HWSpriteItem s_spriteList[HWSPRITELIST_MAX];
++static DRAM_ATTR int s_spriteListCount = 0;
++static DRAM_ATTR int s_spriteListRow = 32767;
++static DRAM_ATTR uint32_t s_spriteLineCycles = 12000;
++
+ void IRAM_ATTR VGAPalettedController::drawSpriteScanLine(uint8_t * pixelData, int scanRow, int scanWidth, int viewportHeight) {
++  auto const started = getCycleCount();
++
+   // text cursor
+   auto text = textCursor();
+   if (text && text->visible) {
+     rawDrawSpriteScanline(pixelData, text, scanRow, scanWidth, viewportHeight);
+   }
+ 
+-  // normal sprites
+-  for (int i = 0; i < spritesCount(); ++i) {
+-    Sprite * sprite = getSprite(i);
+-    if (sprite->hardware && sprite->visible && sprite->allowDraw) {
+-      rawDrawSpriteScanline(pixelData, sprite, scanRow, scanWidth, viewportHeight);
++  // Normal sprites: once per frame, in the vertical blank, copy what the scanlines need from
++  // slow memory. A scanline then reads nothing but the pixels it shows, and a sprite that is
++  // moved while the beam is in it does not tear. Should a bitmap be freed meanwhile, its old
++  // memory is read (never written) until the frame ends.
++  if (scanRow <= s_spriteListRow) {
++    int n = 0;
++    int const count = spritesCount();
++    for (int i = 0; i < count && n < HWSPRITELIST_MAX; ++i) {
++      Sprite * sprite = getSprite(i);
++      if (sprite->hardware && sprite->visible && sprite->allowDraw) {
++        auto frame = sprite->getFrame();
++        if (!frame) continue;
++        int x = sprite->x, top = sprite->y, width = frame->width, bottom = top + frame->height;
++        if (bottom <= 0 || top >= viewportHeight || x >= scanWidth || x + width <= 0) continue;
++        auto item = &s_spriteList[n++];
++        item->x      = x;
++        item->top    = top;
++        item->bottom = bottom;
++        item->width  = width;
++        item->data   = frame->format == PixelFormat::RGBA2222 && sprite->paintOptions.mode != PaintMode::XOR ? frame->data : nullptr;
++        item->index  = i;
++      }
++    }
++    s_spriteListCount = n;
++    // Two rows have to be ready within the time two rows take on screen. Past 65% of a row's
++    // time per row no further sprite is started: a late row makes the whole picture jump.
++    int const htotal = m_timings.HVisibleArea + m_timings.HFrontPorch + m_timings.HSyncPulse + m_timings.HBackPorch;
++    int const mhz10  = m_timings.frequency / 100000;
++    if (mhz10 > 0) s_spriteLineCycles = (uint32_t)(1560 * htotal / mhz10 * m_timings.scanCount);
++  }
++  s_spriteListRow = scanRow;
++  uint32_t const hv  = m_HVSync;
++  uint32_t const hv4 = hv * 0x01010101u;
++  for (auto item = s_spriteList, end = s_spriteList + s_spriteListCount; item != end; ++item) {
++    if (scanRow < item->top || scanRow >= item->bottom) continue;
++    if (getCycleCount() - started > s_spriteLineCycles) break;
++    if (!item->data) {
++      if (item->index < spritesCount())
++        rawDrawSpriteScanline(pixelData, getSprite(item->index), scanRow, scanWidth, viewportHeight);
++      continue;
++    }
++    int pos = item->x, drawWidth = item->width;
++    auto src = item->data + (scanRow - item->top) * drawWidth;
++    if (pos < 0) { src -= pos; drawWidth += pos; pos = 0; }
++    if (pos + drawWidth > scanWidth) drawWidth = scanWidth - pos;
++    // read a word at a time, skip transparent groups of four, write opaque ones in one go if aligned
++    while (drawWidth > 0 && ((uintptr_t)src & 3)) {
++      if (*src & 0xC0) pixelData[pos^2] = (*src & 0x3F) | hv;
++      ++src; ++pos; --drawWidth;
++    }
++    auto srcw = (uint32_t const *) src;
++    for (; drawWidth >= 4; drawWidth -= 4, pos += 4) {
++      uint32_t w = *srcw++;
++      uint32_t a = w & 0xC0C0C0C0u;
++      if (!a) continue;
++      if (a == 0xC0C0C0C0u && !(pos & 3)) {
++        w = (w & 0x3F3F3F3Fu) | hv4;
++        *(uint32_t *)(pixelData + pos) = (w >> 16) | (w << 16);
++        continue;
++      }
++      if (w & 0x000000C0u) pixelData[pos^2]     = (w & 0x3F) | hv;
++      if (w & 0x0000C000u) pixelData[(pos+1)^2] = ((w >> 8) & 0x3F) | hv;
++      if (w & 0x00C00000u) pixelData[(pos+2)^2] = ((w >> 16) & 0x3F) | hv;
++      if (w & 0xC0000000u) pixelData[(pos+3)^2] = ((w >> 24) & 0x3F) | hv;
++    }
++    src = (uint8_t const *) srcw;
++    while (drawWidth-- > 0) {
++      if (*src & 0xC0) pixelData[pos^2] = (*src & 0x3F) | hv;
++      ++src; ++pos;
+     }
+   }
+   // mouse cursor
