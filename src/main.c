@@ -327,7 +327,8 @@ static void dot(uint8_t c, int x, int y) { if (c != gc) { V(18, 0, c); gc = c; }
 static const uint8_t *sp_; static uint8_t step_; static uint32_t runs_; static uint16_t acc_;
 static uint32_t snow_frames = 138000UL;      /* frames of snowfall from bare to buried; a full
                                               * round takes about an hour with the clear spells */
-static void snow_reset(void) { sp_ = snow; step_ = 0; runs_ = 0; acc_ = 0; }
+static uint32_t snow_f;                      /* frames of snowfall so far */
+static void snow_reset(void) { sp_ = snow; step_ = 0; runs_ = 0; acc_ = 0; snow_f = 0; }
 static bool snow_run(void)
 {
     uint8_t h, c, n, l; int x, y;
@@ -341,13 +342,11 @@ static bool snow_run(void)
     return true;
 }
 static uint8_t prog;                         /* 0..100 */
-static uint32_t snow_f;                      /* frames of snowfall so far */
 static void snowfall(int dt)
 {
     /* spread evenly by time, not by step, so the cover grows without jumps */
 #define f snow_f
     static uint32_t o; uint32_t want; uint8_t guard = 24;
-    if (!runs_) f = 0;
     if (o != snow_frames) { if (o) f = f / 64 * (snow_frames / 64) / (o / 64) * 64; o = snow_frames; }   /* new pace, same depth */
     f += dt; want = f >= snow_frames ? SNOW_RUNS : (uint32_t)(f * (SNOW_RUNS / 64) / (snow_frames / 64));
     while (runs_ < want && guard--) if (!snow_run()) break;
@@ -396,7 +395,7 @@ static void clouds(int dt)
 {
     uint8_t i;
     if ((wtime -= dt) <= 0) switch (weather) {
-    case CLEAR: weather = GATHER; wtime = 700; for (i = 0; i < 4; i++) { cx[i] = -(int)(i < 2 ? 100 + i * 260 : 200 + (i - 2) * 280) * 8; cv[i] = 1; } break;
+    case CLEAR: weather = GATHER; wtime = 700; for (i = 0; i < 4; i++) if (!cv[i]) { cx[i] = -(int)(i < 2 ? 100 + i * 260 : 200 + (i - 2) * 280) * 8; cv[i] = 1; } break;
     case GATHER: weather = SNOWING; wtime = quick ? 1500 : 18000 + rn(10000); break;
     case SNOWING: weather = EASING; wtime = 420; break;
     case EASING: weather = PARTING; wtime = 900; break;
@@ -1076,7 +1075,7 @@ int main(int argc, char **argv)
             if (k == 'n') next_song();
             if (k == '+') snow_frames = snow_frames > 7000 ? snow_frames / 2 : 138000UL;
             if (k == '0') hold = 9001;
-            if (k == '#' || k == '5') wtime = 0;             /* next kind of weather */
+            if (k == '#' || k == '5') { if (weather == GATHER || weather == SNOWING) { weather = PARTING; wtime = 900; } else { weather = CLEAR; wtime = 0; } }   /* snow on, snow off */
             for (i = 0; i < GN; i++) if (GM[i].key && GM[i].key == k) { if (i == GN - 1) eve_due = 1; else start(i); }
         }
         if (quit) break;

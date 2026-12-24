@@ -19,7 +19,7 @@ Benötigt VDP 2.12 oder neuer (entwickelt für VDP 2.16.0 und MOS 3.0.2).
 | Leertaste | Weihnachtsmann |
 | Buchstaben | einzelne Szenen, z. B. `t` Zug, `y` Yeti, `o` Feuerwerk, `c` Schnee schaufeln |
 | `1` | Bescherung am Häuschen |
-| `#` oder `5` | nächstes Wetter |
+| `#` oder `5` | Schneefall an oder aus |
 | `n` | nächstes Lied |
 | `+` | schneller |
 | `0` | Finale und Neustart |
