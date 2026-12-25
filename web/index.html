@@ -22,7 +22,10 @@ button[aria-pressed=true] { background: var(--gold); color: var(--night); }
 #go { background: #c03030; border-color: #ff8080; font-weight: bold; font-size: 1.15em; padding: 10px 24px; }
 #keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 1280px; }
 #state { color: var(--ice); min-height: 1.5em; text-align: center; } footer { color: #a8b2da; text-align: center; font-size: 14px; max-width: 80ch; } a { color: var(--ice); }
+/* inside another page (?eingebettet): full width, no footer, the frame grows with the content */
+.embed { overflow: hidden; } .embed body { min-height: 0; padding: 0; } .embed #stage { width: 100%; } .embed footer { display: none; }
 </style>
+<script>if (new URLSearchParams(location.search).has("eingebettet")) document.documentElement.classList.add("embed");</script>
 </head>
 <body>
 <div id="stage">
@@ -86,6 +89,7 @@ $("go").onclick = () => {
   ac = new AudioContext(); ac.resume(); sound = new Sound(ac); vdp = new Vdp(sound); window.demo = { vdp, sound, wasm, ac };
   wasm.start(slow ? 0 : 1, Math.max(0, Math.min(99, +par.get("schnee") || 0))); $("cover").hidden = true; playing = true; requestAnimationFrame(t => { last = t; frame(t); });
 };
+if (window.frameElement && document.documentElement.classList.contains("embed")) new ResizeObserver(() => { frameElement.style.height = Math.ceil(document.body.getBoundingClientRect().height) + "px"; }).observe(document.body);
 load().then(() => { $("go").textContent = "Dorf starten"; $("go").disabled = false; }, e => { $("go").textContent = "Laden fehlgeschlagen"; console.error(e); });
 </script>
 </body>
