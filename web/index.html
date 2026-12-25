@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frohe Weihnachten vom RCD e.V.</title>
+<meta name="description" content="Das Weihnachtsdorf für den Agon Light 2, live im Browser. Ein Weihnachtsgruß vom Retro Computer Dresden e.V.">
+<link rel="icon" href="rcd-logo.svg">
+<style>
+:root { color-scheme: dark; --gold: #ffd050; --ice: #96c8ff; --night: #0a0c2c; --line: #3c4682; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--night); color: #fff; font: 16px/1.5 Consolas, "Cascadia Mono", Menlo, monospace; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px; }
+#stage { position: relative; width: min(100%, 1280px, calc((100vh - 170px) * 4 / 3)); min-width: min(100%, 320px); aspect-ratio: 4 / 3; border: 2px solid var(--gold); background: #000; }
+canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+#cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; background: rgba(10, 12, 44, .82); padding: 12px; }
+#cover[hidden] { display: none; }
+#cover img { width: clamp(48px, 14%, 120px); background: #fff; padding: 6px; }
+h1 { margin: 0; font-size: clamp(20px, 4.4vw, 40px); color: var(--gold); line-height: 1.15; } p { margin: 0; }
+button { font: inherit; color: #fff; background: #1a2058; border: 1px solid var(--line); padding: 8px 12px; min-height: 44px; cursor: pointer; }
+button:hover { background: #2a3280; } button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+button[aria-pressed=true] { background: var(--gold); color: var(--night); }
+#go { background: #c03030; border-color: #ff8080; font-weight: bold; font-size: 1.15em; padding: 10px 24px; }
+#keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 1280px; }
+#state { color: var(--ice); min-height: 1.5em; text-align: center; } footer { color: #a8b2da; text-align: center; font-size: 14px; max-width: 80ch; } a { color: var(--ice); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" width="320" height="240" role="img" aria-label="Verschneites Pixel-Dorf mit Häuschen, Glühweinstand und Tannenbaum"></canvas>
+  <div id="cover">
+    <img src="rcd-logo.svg" alt="Logo des Retro Computer Dresden e.V.">
+    <h1>Frohe Weihnachten!</h1>
+    <p>wünscht der Retro Computer Dresden e.V.</p>
+    <button id="go" disabled>Lädt ...</button>
+  </div>
+</div>
+<div id="state" aria-live="off"></div>
+<div id="keys" role="group" aria-label="Szenen auslösen"></div>
+<footer>
+  <p>Das Weihnachtsdorf ist eine Demo für den Agon Light 2. Hier läuft ihr C-Code als WebAssembly, nur Grafik- und Soundchip sind nachgebildet.</p>
+  <p>Kreative Leitung: Valentina. Programmiert mit KI-Assistenz. <a href="https://github.com/cadextcp/agon-xmas">Quelltext auf GitHub</a> · <a href="https://retrocomputer-dresden.de/">Retro Computer Dresden e.V.</a></p>
+</footer>
+<script type="module">
+import { Vdp, Sound, W, H } from "./vdp.js";
+const $ = id => document.getElementById(id), par = new URLSearchParams(location.search), slow = par.get("tempo") === "normal";
+const SONGS = ["Jingle Bells", "Stille Nacht", "O Tannenbaum", "Morgen kommt der Weihnachtsmann", "We Wish You a Merry Christmas", "Ihr Kinderlein kommet", "Deck the Halls", "Joy to the World"];
+const KEYS = [[" ", "Weihnachtsmann"], ["1", "Bescherung"], ["t", "Zug"], ["b", "Schneeballschlacht"], ["y", "Yeti"], ["u", "UFO"], ["z", "Zauberer"], ["q", "Glühwein"], ["o", "Feuerwerk"], ["5", "Schnee an/aus"], ["n", "Nächstes Lied"]];
+const ctx2d = $("c").getContext("2d"), img = ctx2d.createImageData(W, H), px = new Uint32Array(img.data.buffer);
+let ac, sound, vdp, wasm, queue = [], chunk = [], total = 0, playing = false, mem;
+const files = {}, handles = [null];
+const flushChunk = () => { const u = new Uint8Array(total); let p = 0; for (const c of chunk) { u.set(c, p); p += c.length; } chunk = []; total = 0; return u; };
+const env = {
+  out(p, n) { chunk.push(new Uint8Array(mem.buffer, p, n).slice()); total += n; },
+  vblank() { queue.push(flushChunk()); },
+  open(p) { const m = new Uint8Array(mem.buffer); let s = ""; while (m[p]) s += String.fromCharCode(m[p++]); s = s.split("/").pop(); return files[s] ? handles.push({ d: files[s], at: 0 }) - 1 : 0; },
+  read(h, p, n) { const f = handles[h], d = f.d.subarray(f.at, f.at + n); new Uint8Array(mem.buffer).set(d, p); f.at += d.length; return d.length; },
+  random() { return Math.random() * 65536 | 0; }
+};
+const wasi = new Proxy({}, { get: () => () => 0 });
+async function load() {
+  await Promise.all(["art", "music", "scene", "snow", "sound"].map(async n => { const r = await fetch(n + ".dat"); if (!r.ok) throw new Error(n + ".dat: " + r.status); files[n + ".dat"] = new Uint8Array(await r.arrayBuffer()); }));
+  const r = await fetch("xmas.wasm"); if (!r.ok) throw new Error("xmas.wasm: " + r.status);
+  const m = await WebAssembly.instantiate(await r.arrayBuffer(), { env, wasi_snapshot_preview1: wasi }); wasm = m.instance.exports; mem = wasm.memory; wasm._initialize?.();
+}
+const T = 1 / 60; let last = 0, acc = 0, shown = 0;
+function tick() {                                            // one picture of the Agon
+  if (!queue.length) wasm.step();
+  vdp.exec(queue.length ? queue.shift() : flushChunk()); if (!queue.length && total) vdp.exec(flushChunk());
+}
+function frame(now) {
+  requestAnimationFrame(frame); if (!playing) { last = now; return; }
+  acc = Math.min(acc + (now - last) / 1000, 0.1); last = now; let due = 0; while (acc >= T - 0.0005) { acc = Math.max(0, acc - T); due++; }
+  if (!due) return;
+  for (let i = 0; i < due; i++) { sound.at = ac.currentTime + 0.02 + i * T; tick(); }
+  const n = vdp.render(px); ctx2d.putImageData(img, 0, 0);
+  if (now - shown > 250) { shown = now; $("state").textContent = `Schnee ${Math.min(100, wasm.snow_percent())} % · ${n} Sprites · ♪ ${SONGS[wasm.song()]}`; if (wish && wasm.playing(wish[0].charCodeAt(0)) >= 0) wish = null; if (wish) $("state").textContent += ` · gleich: ${wish[1]}`; }
+}
+let wish = null;
+function press(k) { if (!playing) return; wasm.key(k.charCodeAt(0)); const w = KEYS.find(q => q[0] === k); if (w && wasm.playing(k.charCodeAt(0)) === -1) wish = w; }
+for (const [k, t] of KEYS) { const b = document.createElement("button"); b.textContent = t; b.onclick = () => press(k); $("keys").append(b); }
+const mute = document.createElement("button"); mute.textContent = "Ton aus"; mute.setAttribute("aria-pressed", "false");
+mute.onclick = () => { if (!sound) return; const m = mute.getAttribute("aria-pressed") !== "true"; mute.setAttribute("aria-pressed", m); sound.master.gain.value = m ? 0 : 0.32; }; $("keys").append(mute);
+addEventListener("keydown", e => { if (!playing || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("button, a") || !/^[a-z0-9 +#]$/i.test(e.key)) return; e.preventDefault(); press(e.key); });
+document.addEventListener("visibilitychange", () => { if (!ac) return; playing = !document.hidden; document.hidden ? ac.suspend() : ac.resume(); });
+$("go").onclick = () => {
+  ac = new AudioContext(); ac.resume(); sound = new Sound(ac); vdp = new Vdp(sound); window.demo = { vdp, sound, wasm, ac };
+  wasm.start(slow ? 0 : 1, Math.max(0, Math.min(99, +par.get("schnee") || 0))); $("cover").hidden = true; playing = true; requestAnimationFrame(t => { last = t; frame(t); });
+};
+load().then(() => { $("go").textContent = "Dorf starten"; $("go").disabled = false; }, e => { $("go").textContent = "Laden fehlgeschlagen"; console.error(e); });
+</script>
+</body>
+</html>
