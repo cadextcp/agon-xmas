@@ -52,6 +52,32 @@ uv run --with pyserial python -B tools/upload.py              # geänderte Datei
 
 Der Agon muss zum Übertragen am `*`-Prompt stehen.
 
+## Silvesterfassung
+
+Das verschneite Dorf mit Countdown, Feuerwerk, „PROST NEUJAHR 2027“ und „Auld Lang Syne“. `silvester/build.py` ändert dafür eine Kopie der Demo, das Original bleibt unverändert.
+
+```
+uv run --with pillow --with numpy python -B silvester/build.py
+```
+
+Das Ergebnis liegt in `build/silvester/sd/` und kommt auf der SD-Karte in einen eigenen Ordner, z. B. `/silvester`. Taste `1` startet den Countdown, Mitternacht ist 12 Sekunden später. Bisher nur im Emulator getestet, nicht auf dem echten Agon.
+
+## Browserfassung
+
+Dasselbe Programm als WebAssembly, für den Retro Computer Dresden e.V. angepasst. `web/vdp.js` bildet Grafik und Klang des VDP nach.
+
+```
+uv run --with pillow --with numpy --with ziglang python -B web/build.py               # web/dist/
+uv run --with pillow --with numpy --with ziglang python -B web/build.py --silvester   # web/dist-silvester/, vorher silvester/build.py
+node web/test.mjs 60000 0 1                                                           # Probelauf ohne Browser
+```
+
+Zum Ansehen braucht der Ordner einen Webserver, z. B. `python -m http.server -d web/dist`.
+
+## Videos aufnehmen
+
+`tools/video.py SEKUNDEN "OPTIONEN"` nimmt den Emulator mit Ton auf (nur Windows, braucht ffmpeg mit `gfxcapture`). `tools/log_patch.py` lässt eine Kopie von `main.c` mitschreiben, welche Szene gerade läuft, für Einblendungen im Video.
+
 ## Technik
 
 - 320×240, 64 Farben, 60 Hz. Alles, was sich bewegt, ist ein Hardware-Sprite; der Schnee wird direkt ins Bild gezeichnet.

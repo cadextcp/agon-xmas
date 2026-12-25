@@ -332,6 +332,7 @@ static void snow_reset(void) { sp_ = snow; step_ = 0; runs_ = 0; acc_ = 0; snow_
 static bool snow_run(void)
 {
     uint8_t h, c, n, l; int x, y;
+    if (step_ >= 72 || runs_ >= SNOW_RUNS) return false;      /* rounding asks for a few runs more than there are */
     while (!(h = *sp_)) { if (step_ >= 72) return false; sp_++; if (++step_ >= 72) return false; }
     n = h >> 5; l = h & 15; c = sp_[1]; sp_ += 2; runs_++;
     while (n--) {
